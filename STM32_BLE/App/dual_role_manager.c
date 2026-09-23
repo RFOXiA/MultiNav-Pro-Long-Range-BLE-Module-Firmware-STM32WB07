@@ -300,7 +300,7 @@ void DualRole_StopPeerScan(void)
     APP_DBG_MSG("Peer scan stopped (status: 0x%02X)\n", ret);
 }
 
-void DualRole_OnAdvertisingReport(uint8_t addr_type, uint8_t *addr, uint8_t data_len, uint8_t *data_rssi, uint8_t event_type)
+void DualRole_OnAdvertisingReport(uint8_t addr_type, uint8_t *addr, uint8_t data_len, uint8_t *adv_data, int8_t rssi, uint8_t event_type)
 {
     /* Only process if we're scanning for peer */
     if (g_dual_role_ctx.current_state != DUAL_STATE_SCANNING) {
@@ -316,25 +316,46 @@ void DualRole_OnAdvertisingReport(uint8_t addr_type, uint8_t *addr, uint8_t data
     char device_name[32] = {0};
     uint8_t name_len = 0;
     
-    /* CRITICAL: Extract RSSI from last byte of data_rssi buffer
-     * BLE advertising report format: [AD_Data...][RSSI_byte]
-     * RSSI is signed 8-bit value (-127 to +20 dBm) */
-    int8_t rssi = (data_len > 0) ? (int8_t)data_rssi[data_len] : 0;
+    /* RSSI arrives as an explicit parameter. It was previously read as
+     * adv_data[data_len], which is only valid for LEGACY reports, whose
+     * payload is [AD_Data...][RSSI]. Extended reports carry RSSI in its own
+     * struct field and append nothing, so that read ran past the buffer. */
     
-    for (uint8_t i = 0; i < data_len;) {
-        uint8_t len = data_rssi[i];
-        if (len == 0) break;
-        
-        uint8_t type = data_rssi[i + 1];
-        
-        if (type == 0x08 || type == 0x09) {  /* Complete/Shortened Local Name */
-            name_len = (len - 1 > 31) ? 31 : (len - 1);
-            memcpy(device_name, &data_rssi[i + 2], name_len);
-            device_name[name_len] = '\0';
+    /* Bounds-checked AD walk.
+     *
+     * A legacy report caps Data_Length at 31, which kept three flaws in the
+     * previous loop out of reach. An EXTENDED report may carry up to 229
+     * bytes, making all three reachable:
+     *   1. uint8_t i could wrap on "i += len + 1" (e.g. i=228, len=200 ->
+     *      i becomes 173), landing back below data_len and re-parsing
+     *      forever - a hang, not just bad data.
+     *   2. adv_data[i + 1] was read before checking i + 1 < data_len.
+     *   3. A length byte claiming more value bytes than the report actually
+     *      holds copied from past the end of the buffer.
+     * The index is uint16_t now and every read is bounded by data_len. */
+    for (uint16_t i = 0; (uint16_t)(i + 1u) < (uint16_t)data_len; ) {
+        uint8_t len = adv_data[i];
+        if (len == 0u) {
+            break;                                   /* end-of-data padding */
         }
-        
-        i += (len + 1);
-        if (i >= data_len) break;
+        if ((uint16_t)(i + 1u + len) > (uint16_t)data_len) {
+            break;                                   /* element overruns the report */
+        }
+
+        uint8_t type = adv_data[i + 1u];
+        if (type == 0x08u || type == 0x09u) {        /* Shortened/Complete Local Name */
+            /* len covers the type byte, so the value is len-1 bytes, and the
+             * overrun check above proves they all lie inside the report. */
+            uint16_t n = (uint16_t)((uint16_t)len - 1u);
+            if (n > (uint16_t)(sizeof(device_name) - 1u)) {
+                n = (uint16_t)(sizeof(device_name) - 1u);
+            }
+            memcpy(device_name, &adv_data[i + 2u], n);
+            device_name[n] = '\0';
+            name_len = (uint8_t)n;
+        }
+
+        i = (uint16_t)(i + (uint16_t)len + 1u);
     }
     
     /* Only add devices with names */
@@ -455,7 +476,7 @@ void DualRole_ConnectToPeer(void)
     /* After clean BLE_Init(), stack is guaranteed idle - no need to terminate procedures */
     APP_DBG_MSG("📝 Configuring connection parameters (clean idle state)...\n");
     ret = aci_gap_set_connection_configuration(
-        LE_1M_PHY_BIT,                     /* 1M PHY only (matches our init) */
+        PEER_CONNECT_PHYS,                 /* Coded PHY when long range is on */
         CONN_INT_MS(50),                   /* Min interval: 50ms */
         CONN_INT_MS(100),                  /* Max interval: 100ms */
         0,                                  /* Latency: 0 */
@@ -473,11 +494,11 @@ void DualRole_ConnectToPeer(void)
         return;
     }
     
-    /* Now create the connection (1M PHY only to match config) */
-    APP_DBG_MSG("   Creating connection with 1M PHY only...\n");
+    /* Now create the connection (PHY must match the config above) */
+    APP_DBG_MSG("   Creating connection (PEER_CONNECT_PHYS)...\n");
     
     ret = aci_gap_create_connection(
-        LE_1M_PHY_BIT,                     /* 1M PHY only (matches config) */
+        PEER_CONNECT_PHYS,                 /* Must match the config above */
         g_dual_role_ctx.peer_bd_addr_type,
         g_dual_role_ctx.peer_bd_addr
     );
@@ -638,7 +659,11 @@ void DualRole_OnPeerPhyUpdated(uint8_t status, uint8_t tx_phy, uint8_t rx_phy)
     if (status != BLE_STATUS_SUCCESS) {
         APP_DBG_MSG("⚠️ Peer PHY update failed (0x%02X) — link stays on current PHY\n", status);
     } else if (tx_phy == 3 && rx_phy == 3) {
-        APP_DBG_MSG("🚀 Peer link now on CODED PHY (S=8) — LONG-RANGE mode active\n");
+        /* The HCI PHY-update event reports Coded (3) but NOT the coding
+         * scheme: S=2 and S=8 are indistinguishable in this event. S=8 was
+         * REQUESTED via the PHY options argument of hci_le_set_phy, which is
+         * a preference, so do not claim it as confirmed here. */
+        APP_DBG_MSG("Peer link CONFIRMED on CODED PHY (TX=3 RX=3); S=8 requested\n");
     } else {
         APP_DBG_MSG("ℹ️ Peer PHY updated: TX=%d RX=%d (1=1M 2=2M 3=Coded)\n", tx_phy, rx_phy);
     }

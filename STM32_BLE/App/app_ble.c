@@ -331,8 +331,12 @@ void BLE_Init(void)
 
   /**
    * Set TX Power.
+   * High Power mode (CFG_TX_POWER_MODE=1) raises the SMPS level and is REQUIRED
+   * to reach maximum output: PA_Level 0x1F is "+6/+8 dBm" (normal/high), so with
+   * high power disabled the radio only produced +6 dBm despite CFG_TX_POWER
+   * claiming 8 dBm. CFG_TX_POWER_MODE was previously defined but never used.
    */
-  ret = aci_hal_set_tx_power_level(0, CFG_TX_POWER);
+  ret = aci_hal_set_tx_power_level(CFG_TX_POWER_MODE, CFG_TX_POWER);
   if (ret != BLE_STATUS_SUCCESS)
   {
     APP_DBG_MSG("  Fail   : aci_hal_set_tx_power_level command, result: 0x%02X\n", ret);
@@ -861,6 +865,9 @@ void BLEEVT_App_Notification(const hci_pckt *hci_pckt)
             p_adv_report->Advertising_Report.Address,
             p_adv_report->Advertising_Report.Data_Length,
             p_adv_report->Advertising_Report.Data_RSSI,
+            /* Legacy layout: payload is [AD_Data...][RSSI], so RSSI sits one
+             * byte past the data. This is what the handler used to do itself. */
+            (int8_t)p_adv_report->Advertising_Report.Data_RSSI[p_adv_report->Advertising_Report.Data_Length],
             p_adv_report->Advertising_Report.Event_Type
           );
           
@@ -881,7 +888,8 @@ void BLEEVT_App_Notification(const hci_pckt *hci_pckt)
             p_ext_adv_report->Extended_Advertising_Report.Address,
             p_ext_adv_report->Extended_Advertising_Report.Data_Length,
             p_ext_adv_report->Extended_Advertising_Report.Data,
-            0  /* Event type - use 0 for now */
+            p_ext_adv_report->Extended_Advertising_Report.RSSI,
+            0  /* event_type is unused by the handler */
           );
           
           /* USER CODE END EVT_LE_EXT_ADVERTISING_REPORT */
@@ -1759,6 +1767,67 @@ void APP_BLE_Procedure_Gap_Peripheral(ProcGapPeripheralId_t ProcGapPeripheralId)
       {
         APP_DBG_MSG("==>> Success: aci_gap_set_advertising_enable\n");
       }
+
+#if (CFG_PEER_CODED_PHY_CONNECT == 1U)
+      /* ---- Peer advertising set: extended, Coded PHY (long range) ----------
+       * Deliberately a SEPARATE configure/enable sequence rather than folding
+       * handle 1 into the call above, so the phone's legacy set is set up by
+       * byte-for-byte the same code path as before this feature existed. If
+       * anything below fails, the phone can still discover and connect.
+       *
+       * LE_Set_Extended_Advertising_Enable applies only to the advertising
+       * handles it is given, so enabling set 1 leaves set 0 advertising. */
+      {
+        Advertising_Set_Parameters_t Peer_Adv_Set = {0};
+        tBleStatus peer_status;
+
+        peer_status = aci_gap_set_advertising_configuration(
+                        PEER_ADV_HANDLE,
+                        GAP_MODE_GENERAL_DISCOVERABLE,
+                        PEER_ADV_TYPE,            /* extended, connectable, NOT scannable */
+                        PEER_ADV_INTERVAL_MIN,
+                        PEER_ADV_INTERVAL_MAX,
+                        HCI_ADV_CH_ALL,
+                        0,
+                        NULL,                     /* No peer address */
+                        HCI_ADV_FILTER_NONE,
+                        0,                        /* Advertising TX power: no preference */
+                        HCI_PHY_LE_CODED,         /* PRIMARY on Coded - this is the range */
+                        0,                        /* 0 skips */
+                        HCI_PHY_LE_CODED,         /* SECONDARY on Coded (AUX_ADV_IND) */
+                        0,                        /* SID */
+                        0                         /* No scan request notifications */);
+        if (peer_status != BLE_STATUS_SUCCESS)
+        {
+          APP_DBG_MSG("==>> PEER Coded adv CONFIG failed: 0x%02X (phone adv unaffected)\n",
+                      peer_status);
+        }
+        else
+        {
+          /* Same payload as the phone set. The peer discovery filter in
+           * DualRole_OnAdvertisingReport drops any device that advertises no
+           * name, so the name AD element has to be present on this set too.
+           * a_AdvData already has bd_address patched in above. */
+          peer_status = aci_gap_set_advertising_data(PEER_ADV_HANDLE, ADV_COMPLETE_DATA,
+                                                    sizeof(a_AdvData), (uint8_t*) a_AdvData);
+          if (peer_status != BLE_STATUS_SUCCESS)
+          {
+            APP_DBG_MSG("==>> PEER Coded adv DATA failed: 0x%02X\n", peer_status);
+          }
+          else
+          {
+            Peer_Adv_Set.Advertising_Handle = PEER_ADV_HANDLE;
+            Peer_Adv_Set.Duration = 0;  /* Advertise until explicitly disabled */
+            Peer_Adv_Set.Max_Extended_Advertising_Events = 0;
+
+            peer_status = aci_gap_set_advertising_enable(ENABLE, 1, &Peer_Adv_Set);
+            APP_DBG_MSG("==>> PEER Coded adv (set %d) ENABLE: 0x%02X %s\n",
+                        PEER_ADV_HANDLE, peer_status,
+                        (peer_status == BLE_STATUS_SUCCESS) ? "OK - long range discoverable" : "FAILED");
+          }
+        }
+      }
+#endif /* CFG_PEER_CODED_PHY_CONNECT */
       break;
     }
     case PROC_GAP_PERIPH_ADVERTISE_STOP:
@@ -1859,8 +1928,62 @@ void APP_BLE_Procedure_Gap_Central(ProcGapCentralId_t ProcGapCentralId)
   {
     case PROC_GAP_CENTRAL_SCAN_START:
     {
-      /* DISABLE duplicate filter to detect all devices (even with same name) */
-      status = aci_gap_set_scan_configuration(DUPLICATE_FILTER_DISABLED, 0x00, LE_1M_PHY_BIT, HCI_SCAN_TYPE_ACTIVE, paramA, paramB);
+      /* DISABLE duplicate filter to detect all devices (even with same name)
+       *
+       * aci_gap_set_scan_configuration takes ONE PHY per call: the API doc for
+       * Scanning_PHY says "Only one bit can be set". Passing the PEER_SCAN_PHYS
+       * bitmap (1M|Coded = 0x05) made it return 0x12
+       * BLE_ERROR_INVALID_HCI_CMD_PARAMS, so no scan ever started and peer
+       * discovery failed outright. Each PHY is therefore configured by its own
+       * call here.
+       *
+       * aci_gap_start_procedure below DOES take a bitmap, and is handed only
+       * the PHYs that actually configured, so if one PHY fails to configure
+       * the scan still runs on the other instead of failing completely. */
+      uint8_t scan_phys_ready = 0u;
+      {
+        static const uint8_t k_scan_phy_bits[] = { LE_1M_PHY_BIT, LE_CODED_PHY_BIT };
+        uint8_t i;
+        uint8_t phy_total = 0u;
+        uint32_t phy_window;
+
+        /* Each PHY is given its own interval and window and the controller has
+         * to interleave them, so the 90% duty cycle above cannot be granted to
+         * both. Split the window across the PHYs being configured, keeping the
+         * TOTAL near 90% and leaving the phone link its share of airtime. */
+        for (i = 0u; i < (uint8_t)sizeof(k_scan_phy_bits); i++)
+        {
+          if ((PEER_SCAN_PHYS & k_scan_phy_bits[i]) != 0u)
+          {
+            phy_total++;
+          }
+        }
+        phy_window = (phy_total > 1u) ? (paramB / (uint32_t)phy_total) : paramB;
+
+        for (i = 0u; i < (uint8_t)sizeof(k_scan_phy_bits); i++)
+        {
+          tBleStatus phy_status;
+
+          if ((PEER_SCAN_PHYS & k_scan_phy_bits[i]) == 0u)
+          {
+            continue;
+          }
+
+          phy_status = aci_gap_set_scan_configuration(DUPLICATE_FILTER_DISABLED, 0x00,
+                                                     k_scan_phy_bits[i], HCI_SCAN_TYPE_ACTIVE,
+                                                     paramA, phy_window);
+          if (phy_status == BLE_STATUS_SUCCESS)
+          {
+            scan_phys_ready |= k_scan_phy_bits[i];
+          }
+          else
+          {
+            APP_DBG_MSG("scan config for PHY 0x%02X failed: 0x%02X\n",
+                        k_scan_phy_bits[i], phy_status);
+          }
+        }
+      }
+      status = (scan_phys_ready != 0u) ? BLE_STATUS_SUCCESS : BLE_ERROR_INVALID_HCI_CMD_PARAMS;
       if (status != BLE_STATUS_SUCCESS)
       {
         APP_DBG_MSG("❌ aci_gap_set_scan_configuration - fail, result: 0x%02X\n", status);
@@ -1884,14 +2007,13 @@ void APP_BLE_Procedure_Gap_Central(ProcGapCentralId_t ProcGapCentralId)
       }
       else
       {
-        APP_DBG_MSG("==>> aci_gap_set_scan_configuration - Success\n");
-      
-        APP_DBG_MSG(">>SCAN_START: GAP_GENERAL_DISCOVERY_PROC on 1M PHY\n");
+        APP_DBG_MSG("==>> scan configured, PHYs ready: 0x%02X\n", scan_phys_ready);
+        APP_DBG_MSG(">>SCAN_START: GAP_GENERAL_DISCOVERY_PROC (1M=0x01 Coded=0x04)\n");
         /* Duration = 200 × 10ms = 2000ms cap.
          * Duration=0 means unbounded and can exceed the phone's supervision
          * timeout (5s default), causing 0x28 disconnection.  2s is enough to
          * find any nearby RFOXiA BLE module at the distances involved. */
-        status = aci_gap_start_procedure(GAP_GENERAL_DISCOVERY_PROC, LE_1M_PHY_BIT, 200, 0);
+        status = aci_gap_start_procedure(GAP_GENERAL_DISCOVERY_PROC, scan_phys_ready, 200, 0);
         if (status != BLE_STATUS_SUCCESS)
         {
           APP_DBG_MSG("❌ aci_gap_start_procedure - fail, result: 0x%02X\n", status);
@@ -2073,7 +2195,7 @@ static void Connect_Request(void)
   {
     APP_DBG_MSG("Create connection to P2Pserver\n");
 
-    result = aci_gap_set_connection_configuration(LE_1M_PHY_BIT,
+    result = aci_gap_set_connection_configuration(PEER_CONNECT_PHYS,
                                                   CONN_INT_MS(50u), CONN_INT_MS(100u),
                                                   0u,
                                                   CONN_SUP_TIMEOUT_MS(10000u),  // 10 seconds (was 5000)
@@ -2087,7 +2209,7 @@ static void Connect_Request(void)
     {
       APP_DBG_MSG("==>> aci_gap_set_connection_configuration Failed , result: 0x%02x\n", result);
     }
-    result = aci_gap_create_connection(LE_1M_PHY_BIT,
+    result = aci_gap_create_connection(PEER_CONNECT_PHYS,
                                        bleAppContext.deviceServerBdAddrType,
                                        &bleAppContext.a_deviceServerBdAddr[0]);
     if (result == BLE_STATUS_SUCCESS)

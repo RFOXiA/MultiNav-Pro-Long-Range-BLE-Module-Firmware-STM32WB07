@@ -1,13 +1,13 @@
-# MultiNav Pro+ BLE Module Firmware V2.0
+# MultiNav Pro+ BLE Module Firmware V2.5
 
 Copyright © 2026 RFOXiA, Inc. — Licensed under the **[Apache License 2.0](LICENSE)**.
 
 This firmware is **open source**: you are free to use, modify, and redistribute the code under the terms of the Apache-2.0 license. Note that the license **explicitly excludes trademark rights** (§6) — no rights are granted to the “MultiNav Pro+” or “RFOXiA” names, logos, or branding. The MultiNav Pro+ **hardware design is proprietary** to RFOXiA, Inc. and is not covered by this license.
 
 > ### 📦 Ready-to-Flash Firmware — No Build Required
-> **Don't want to build from source?** Download the prebuilt V2.0 hex file from the [**latest release**](https://github.com/RFOXiA/MultiNav-Pro-Long-Range-BLE-Module-Firmware-STM32WB07/releases/latest) and flash it directly with STM32CubeProgrammer.
+> **Don't want to build from source?** Download the prebuilt V2.5 hex file from the [**latest release**](https://github.com/RFOXiA/MultiNav-Pro-Long-Range-BLE-Module-Firmware-STM32WB07/releases/latest) and flash it directly with STM32CubeProgrammer.
 >
-> **⬇️ [Download MultiNav-Pro-Plus-BLE-Firmware-V2.0.hex](https://github.com/RFOXiA/MultiNav-Pro-Long-Range-BLE-Module-Firmware-STM32WB07/releases/download/v2.0.0/MultiNav-Pro-Plus-BLE-Firmware-V2.0.hex)**
+> **⬇️ [Download the latest firmware hex](https://github.com/RFOXiA/MultiNav-Pro-Long-Range-BLE-Module-Firmware-STM32WB07/releases/latest)**
 
 ---
 
@@ -114,7 +114,7 @@ Full hardware system diagram of the MultiNav Pro+ BLE module ([PDF version](docs
 
 A ready-to-flash hex file is published with every release — no STM32CubeIDE or build environment required:
 
-**⬇️ [Download MultiNav-Pro-Plus-BLE-Firmware-V2.0.hex](https://github.com/RFOXiA/MultiNav-Pro-Long-Range-BLE-Module-Firmware-STM32WB07/releases/download/v2.0.0/MultiNav-Pro-Plus-BLE-Firmware-V2.0.hex)** (from [Releases](https://github.com/RFOXiA/MultiNav-Pro-Long-Range-BLE-Module-Firmware-STM32WB07/releases))
+**⬇️ [Download the latest firmware hex](https://github.com/RFOXiA/MultiNav-Pro-Long-Range-BLE-Module-Firmware-STM32WB07/releases/latest)** (from [Releases](https://github.com/RFOXiA/MultiNav-Pro-Long-Range-BLE-Module-Firmware-STM32WB07/releases))
 
 Then skip straight to the **Flash** section below.
 
@@ -226,15 +226,19 @@ Firmware/
 
 ---
 
-## 5. Firmware Highlights (V2.0)
+## 5. Firmware Highlights (V2.5)
 
+- **Long-range peer link established on Coded PHY (S=8)** — the module-to-module link is now *established* on Coded PHY rather than brought up on 1M and upgraded afterwards. Previously a link could carry data far beyond the range at which it could be re-established, so a momentary dropout stranded the remote node until it came back within 1M range. Receiver sensitivity is −104 dBm on Coded S=8 against −97 dBm on 1M.
+- **Two concurrent advertising sets** — set 0 legacy 1M for the phone, set 1 extended Coded for the peer module. Coded PHY advertising is only legal inside extended advertising, since legacy advertising PDUs are 1M-only by specification. The phone path is unchanged, so phones that do not scan Coded PHY still connect normally.
+- **Correct BLUE RAM sizing** — `CFG_NUM_RADIO_TASKS` is now a project-level `-D` so `stm32wb0x_hal_radio.c`, which never includes `app_conf.h`, reserves `__blue_RAM` for the same number of radio tasks the stack is initialised with. Previously the HAL default of 2 applied while the stack ran 4, so the controller addressed state machines past the reservation and wrote over `.bss`.
 - **48 GATT attributes** configured — supports all five custom services simultaneously.
-- **Robust connection sequencing** — DLE → MTU exchange → CCCD subscribe → Coded PHY switch.
+- **Robust connection sequencing** — DLE → MTU exchange → CCCD subscribe, with the peer link already on Coded PHY.
 - **Reason-gated reconnect** — initiator-only retry on disconnect reasons `0x13`/`0x16`, with connecting-state guard.
 - **Peer classification** — static-random-address detection distinguishes phone vs. module peers.
 - **Chat relay with runtime handles** — messages relayed phone ↔ module ↔ module with end-to-end ACK receipts.
 - **GNSS pipeline** — 192-byte DMA ring buffer, NMEA disabled via UBX-CFG-VALSET, UBX-only parsing with stream flush.
-- **Scan duty cycle 90 ms** — fast peer discovery while advertising.
+- **Bounds-checked advertising-data parsing** — extended advertising reports carry up to 229 bytes against 31 for legacy, so the AD walk is fully bounded against malformed length bytes.
+- **Scan duty cycle** — 90 ms window per 100 ms interval, split across the PHYs being scanned so the phone link keeps its airtime.
 
 ---
 

@@ -446,15 +446,25 @@ void BCONNECTION_SERVER_Notification(BCONNECTION_SERVER_NotificationEvt_t *p_Not
 		if (DualRole_IsPeerConnected()) {
 			uint16_t peer_handle = DualRole_GetPeerHandle();
 			APP_DBG_MSG("✅ Peer is connected (handle: 0x%04X)\n", peer_handle);
-			APP_DBG_MSG("📡 Cleaning up peer connection state...\n");
-			/* 0x13 = local user requested disconnect - no auto-retry will be scheduled */
-			DualRole_OnPeerDisconnected(0x13);
-			
 			APP_DBG_MSG("📤 Sending GAP terminate command...\n");
 			tBleStatus result = aci_gap_terminate(peer_handle, 0x13);
-			APP_DBG_MSG("📋 aci_gap_terminate result: 0x%02X %s\n", 
-			           result, 
+			APP_DBG_MSG("📋 aci_gap_terminate result: 0x%02X %s\n",
+			           result,
 			           result == BLE_STATUS_SUCCESS ? "(SUCCESS)" : "(FAILED)");
+			/* State cleanup deliberately NOT done here. It happens in the
+			 * HCI_DISCONNECTION_COMPLETE handler (app_ble.c), which routes the
+			 * event to DualRole_OnPeerDisconnected(reason). Local termination
+			 * yields reason 0x16 → no auto-retry, state → PHONE_CONNECTED,
+			 * advertising restarts, B_STATE notifies the phone.
+			 * Cleaning up here instead would:
+			 *  (a) restart advertising while BOTH links are still active
+			 *      (radio scheduler pressure with CFG_NUM_RADIO_TASKS=2), and
+			 *  (b) desync state if aci_gap_terminate failed — peer link would
+			 *      stay up with peer_conn_handle already wiped, so the phone
+			 *      could never scan/reconnect until reboot. */
+			if (result != BLE_STATUS_SUCCESS) {
+				APP_DBG_MSG("⚠️ Terminate rejected - peer state unchanged, app may retry 'd'\n");
+			}
 		} else {
 			APP_DBG_MSG("⚠️ No peer connected - nothing to disconnect\n");
 		}

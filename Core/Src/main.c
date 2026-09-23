@@ -523,9 +523,15 @@ int main(void)
             /* Connection interval: 40*1.25ms = 50ms, 80*1.25ms = 100ms */
             /* Supervision timeout: 1000*10ms = 10s (reduced from 20s for consistency) */
             /* CE length: 8*0.625ms = 5ms */
-            /* NOTE: Start with 1M PHY, will update to Coded S=8 after connection */
+            /* Initiating PHY is PEER_CONNECT_PHYS: Coded ONLY while the
+             * long-range peer link is enabled. With Coded as the sole
+             * initiating PHY the controller scans and connects only on Coded,
+             * so the link is ESTABLISHED on Coded rather than brought up on 1M
+             * and upgraded afterwards. The hci_le_set_phy() call further down
+             * now only asks for the S=8 coding scheme; it no longer changes
+             * the PHY itself. */
             tBleStatus result = aci_gap_set_connection_configuration(
-                LE_1M_PHY_BIT,  /* Initiating_PHY: 1M PHY (PHY update will switch to Coded) */
+                PEER_CONNECT_PHYS,  /* Coded PHY directly when long range is on */
                 40,                                /* Connection_Interval_Min (50ms) */
                 80,                                /* Connection_Interval_Max (100ms) */
                 0,                                 /* Max_Latency */
@@ -538,9 +544,10 @@ int main(void)
             
             if (result == 0x00) {
                 /* Create connection */
-                APP_DBG_MSG("   Creating connection with 1M PHY (will upgrade to Coded S=8)...\n");
+                APP_DBG_MSG("   Creating connection on PHY 0x%02X (1M=0x01 Coded=0x04)...\n",
+                            PEER_CONNECT_PHYS);
                 result = aci_gap_create_connection(
-                    LE_1M_PHY_BIT,  /* Initiating_PHY: 1M PHY (PHY update will switch to Coded) */
+                    PEER_CONNECT_PHYS,  /* Coded PHY directly when long range is on */
                     ctx->peer_bd_addr_type,           /* Peer address type */
                     ctx->peer_bd_addr                 /* Peer address */
                 );

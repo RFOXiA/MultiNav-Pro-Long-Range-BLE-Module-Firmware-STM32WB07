@@ -124,7 +124,7 @@ void DualRole_RelayFromPhoneToPeer(uint8_t *data, uint16_t length);
 void DualRole_RelayFromPeerToPhone(uint8_t *data, uint16_t length);
 
 /* Advertising report handler (for peer discovery) */
-void DualRole_OnAdvertisingReport(uint8_t addr_type, uint8_t *addr, uint8_t data_len, uint8_t *data_rssi, uint8_t event_type);
+void DualRole_OnAdvertisingReport(uint8_t addr_type, uint8_t *addr, uint8_t data_len, uint8_t *adv_data, int8_t rssi, uint8_t event_type);
 
 /* Device list management */
 void DualRole_BuildDeviceListData(void);

@@ -157,6 +157,17 @@ static uint8_t g_peer_prs_valid = 0;
 static uint8_t g_peer_aqi_valid = 0;
 static uint8_t g_peer_gnss_valid = 0;
 
+/* Per-characteristic PEER subscription flags — set when the CCCD enable write
+ * arrives on the PEER connection handle, cleared on peer connect/disconnect.
+ * Without these, every sensor tick fired aci_gatt_srv_notify at the peer even
+ * when the peer never subscribed; each call failed with 0x0C, creating constant
+ * HCI/stack churn + UART flooding that destabilized fresh peer links. */
+static uint8_t g_peer_sub_temp = 0;
+static uint8_t g_peer_sub_hum  = 0;
+static uint8_t g_peer_sub_prs  = 0;
+static uint8_t g_peer_sub_aqi  = 0;
+static uint8_t g_peer_sub_gnss = 0;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -191,6 +202,10 @@ void SENSOR_SERVER_Notification(SENSOR_SERVER_NotificationEvt_t *p_Notification)
     case SENSOR_SERVER_TEMP_CHAR_NOTIFY_ENABLED_EVT:
       /* USER CODE BEGIN Service1Char3_NOTIFY_ENABLED_EVT */
     	SENSOR_SERVER_APP_Context.Temp_char_Notification_Status = Temp_char_NOTIFICATION_ON;
+    	if (p_Notification->ConnectionHandle == SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl)
+    	{
+    		g_peer_sub_temp = 1;  /* Peer module subscribed — peer relay allowed */
+    	}
 #if (DEBUG == 1)
     	      printf(">>Sensor_app Temp_char: NOTIFICATION ENABLED\n\r");
 #endif
@@ -200,6 +215,10 @@ void SENSOR_SERVER_Notification(SENSOR_SERVER_NotificationEvt_t *p_Notification)
     case SENSOR_SERVER_TEMP_CHAR_NOTIFY_DISABLED_EVT:
       /* USER CODE BEGIN Service1Char3_NOTIFY_DISABLED_EVT */
     	SENSOR_SERVER_APP_Context.Temp_char_Notification_Status = Temp_char_NOTIFICATION_OFF;
+    	if (p_Notification->ConnectionHandle == SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl)
+    	{
+    		g_peer_sub_temp = 0;
+    	}
 #if (DEBUG == 1)
 			  printf(">>Sensor_app Temp_char: NOTIFICATION DISABLED\n\r");
 #endif
@@ -215,6 +234,10 @@ void SENSOR_SERVER_Notification(SENSOR_SERVER_NotificationEvt_t *p_Notification)
     case SENSOR_SERVER_HUM_CHAR_NOTIFY_ENABLED_EVT:
       /* USER CODE BEGIN Service1Char4_NOTIFY_ENABLED_EVT */
     	SENSOR_SERVER_APP_Context.Hum_char_Notification_Status = Hum_char_NOTIFICATION_ON;
+    	if (p_Notification->ConnectionHandle == SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl)
+    	{
+    		g_peer_sub_hum = 1;  /* Peer module subscribed — peer relay allowed */
+    	}
 #if (DEBUG == 1)
 			  printf(">>Sensor_app Hum_char: NOTIFICATION ENABLED\n\r");
 #endif
@@ -225,6 +248,10 @@ void SENSOR_SERVER_Notification(SENSOR_SERVER_NotificationEvt_t *p_Notification)
     case SENSOR_SERVER_HUM_CHAR_NOTIFY_DISABLED_EVT:
       /* USER CODE BEGIN Service1Char4_NOTIFY_DISABLED_EVT */
     	SENSOR_SERVER_APP_Context.Hum_char_Notification_Status = Hum_char_NOTIFICATION_OFF;
+    	if (p_Notification->ConnectionHandle == SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl)
+    	{
+    		g_peer_sub_hum = 0;
+    	}
 #if (DEBUG == 1)
 			  printf(">>Sensor_app Hum_char: NOTIFICATION DISABLED\n\r");
 #endif
@@ -240,6 +267,10 @@ void SENSOR_SERVER_Notification(SENSOR_SERVER_NotificationEvt_t *p_Notification)
     case SENSOR_SERVER_PRS_CHAR_NOTIFY_ENABLED_EVT:
       /* USER CODE BEGIN Service1Char5_NOTIFY_ENABLED_EVT */
     	SENSOR_SERVER_APP_Context.Prs_char_Notification_Status = Prs_char_NOTIFICATION_ON;
+    	if (p_Notification->ConnectionHandle == SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl)
+    	{
+    		g_peer_sub_prs = 1;  /* Peer module subscribed — peer relay allowed */
+    	}
     	#if (DEBUG == 1)
     				  printf(">>Sensor_app PRS_char: NOTIFICATION ENABLED\n\r");
     	#endif
@@ -249,6 +280,10 @@ void SENSOR_SERVER_Notification(SENSOR_SERVER_NotificationEvt_t *p_Notification)
     case SENSOR_SERVER_PRS_CHAR_NOTIFY_DISABLED_EVT:
       /* USER CODE BEGIN Service1Char5_NOTIFY_DISABLED_EVT */
     	SENSOR_SERVER_APP_Context.Prs_char_Notification_Status = Prs_char_NOTIFICATION_OFF;
+    	if (p_Notification->ConnectionHandle == SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl)
+    	{
+    		g_peer_sub_prs = 0;
+    	}
     	#if (DEBUG == 1)
     				  printf(">>Sensor_app PRS_char: NOTIFICATION DISABLED\n\r");
     	#endif
@@ -264,6 +299,10 @@ void SENSOR_SERVER_Notification(SENSOR_SERVER_NotificationEvt_t *p_Notification)
     case SENSOR_SERVER_AQI_CHAR_NOTIFY_ENABLED_EVT:
       /* USER CODE BEGIN Service1Char6_NOTIFY_ENABLED_EVT */
     	SENSOR_SERVER_APP_Context.Aqi_char_Notification_Status = Aqi_char_NOTIFICATION_ON;
+    	if (p_Notification->ConnectionHandle == SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl)
+    	{
+    		g_peer_sub_aqi = 1;  /* Peer module subscribed — peer relay allowed */
+    	}
     	#if (DEBUG == 1)
     				  printf(">>Sensor_app AQI_char: NOTIFICATION ENABLED\n\r");
     	#endif
@@ -273,6 +312,10 @@ void SENSOR_SERVER_Notification(SENSOR_SERVER_NotificationEvt_t *p_Notification)
     case SENSOR_SERVER_AQI_CHAR_NOTIFY_DISABLED_EVT:
       /* USER CODE BEGIN Service1Char6_NOTIFY_DISABLED_EVT */
     	SENSOR_SERVER_APP_Context.Aqi_char_Notification_Status = Aqi_char_NOTIFICATION_OFF;
+    	if (p_Notification->ConnectionHandle == SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl)
+    	{
+    		g_peer_sub_aqi = 0;
+    	}
     	#if (DEBUG == 1)
     				  printf(">>Sensor_app AQI_char: NOTIFICATION DISABLED\n\r");
     	#endif
@@ -288,6 +331,10 @@ void SENSOR_SERVER_Notification(SENSOR_SERVER_NotificationEvt_t *p_Notification)
     case SENSOR_SERVER_GNSS_CHAR_NOTIFY_ENABLED_EVT:
       /* USER CODE BEGIN Service1Char7_NOTIFY_ENABLED_EVT */
     	SENSOR_SERVER_APP_Context.Gnss_char_Notification_Status = Gnss_char_NOTIFICATION_ON;
+    	if (p_Notification->ConnectionHandle == SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl)
+    	{
+    		g_peer_sub_gnss = 1;  /* Peer module subscribed — peer relay allowed */
+    	}
     	#if (DEBUG == 1)
     		printf(">>Sensor_app GNSS_char: NOTIFICATION ENABLED\n\r");
     	#endif
@@ -297,6 +344,10 @@ void SENSOR_SERVER_Notification(SENSOR_SERVER_NotificationEvt_t *p_Notification)
     case SENSOR_SERVER_GNSS_CHAR_NOTIFY_DISABLED_EVT:
       /* USER CODE BEGIN Service1Char7_NOTIFY_DISABLED_EVT */
     	SENSOR_SERVER_APP_Context.Gnss_char_Notification_Status = Gnss_char_NOTIFICATION_OFF;
+    	if (p_Notification->ConnectionHandle == SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl)
+    	{
+    		g_peer_sub_gnss = 0;
+    	}
     	#if (DEBUG == 1)
     		printf(">>Sensor_app GNSS_char: NOTIFICATION DISABLED\n\r");
     	#endif
@@ -424,6 +475,13 @@ void SENSOR_SERVER_APP_EvtRx(SENSOR_SERVER_APP_ConnHandleNotEvt_t *p_Notificatio
       else if (p_Notification->ConnectionHandle == SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl)
       {
         SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl = 0xFFFF;
+        /* Peer link gone — its subscriptions die with it. The next peer must
+         * re-subscribe before relay resumes (also reset in SetPeerHandle). */
+        g_peer_sub_temp = 0;
+        g_peer_sub_hum  = 0;
+        g_peer_sub_prs  = 0;
+        g_peer_sub_aqi  = 0;
+        g_peer_sub_gnss = 0;
         APP_DBG_MSG("🔄 Peer disconnected - cleared peer handle in sensor server\n");
       }
       /* USER CODE END Service1_APP_DISCON_HANDLE_EVT */
@@ -578,8 +636,9 @@ __USED void SENSOR_SERVER_Temp_char_SendNotification(void) /* Property Notificat
       }
     }
     
-    /* Send to peer if connected (for relay to other phone) */
-    if (SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl != 0xFFFF)
+    /* Send to peer only if the PEER actually subscribed (for relay to other phone).
+     * Sending unsubscribed fails 0x0C on every tick — constant stack churn. */
+    if (SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl != 0xFFFF && g_peer_sub_temp)
     {
       tBleStatus result = SENSOR_SERVER_NotifyValue(SENSOR_SERVER_TEMP_CHAR, &sensor_server_notification_data, SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl);
       if (result != BLE_STATUS_SUCCESS && result != 0x88)  /* Suppress 0x88 INSUFFICIENT_RESOURCES */
@@ -685,8 +744,8 @@ __USED void SENSOR_SERVER_Hum_char_SendNotification(void) /* Property Notificati
       }
     }
     
-    /* Send to peer if connected (for relay to other phone) */
-    if (SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl != 0xFFFF)
+    /* Send to peer only if the PEER actually subscribed (for relay to other phone) */
+    if (SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl != 0xFFFF && g_peer_sub_hum)
     {
       tBleStatus result = SENSOR_SERVER_NotifyValue(SENSOR_SERVER_HUM_CHAR, &sensor_server_notification_data, SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl);
       if (result != BLE_STATUS_SUCCESS && result != 0x88)  /* Suppress 0x88 INSUFFICIENT_RESOURCES */
@@ -791,8 +850,8 @@ __USED void SENSOR_SERVER_Prs_char_SendNotification(void) /* Property Notificati
       }
     }
     
-    /* Send to peer if connected (for relay to other phone) */
-    if (SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl != 0xFFFF)
+    /* Send to peer only if the PEER actually subscribed (for relay to other phone) */
+    if (SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl != 0xFFFF && g_peer_sub_prs)
     {
       tBleStatus result = SENSOR_SERVER_NotifyValue(SENSOR_SERVER_PRS_CHAR, &sensor_server_notification_data, SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl);
       if (result != BLE_STATUS_SUCCESS && result != 0x88)  /* Suppress 0x88 INSUFFICIENT_RESOURCES */
@@ -882,8 +941,8 @@ __USED void SENSOR_SERVER_Aqi_char_SendNotification(void) /* Property Notificati
       }
     }
     
-    /* Send to peer if connected (for relay to other phone) */
-    if (SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl != 0xFFFF)
+    /* Send to peer only if the PEER actually subscribed (for relay to other phone) */
+    if (SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl != 0xFFFF && g_peer_sub_aqi)
     {
       tBleStatus result = SENSOR_SERVER_NotifyValue(SENSOR_SERVER_AQI_CHAR, &sensor_server_notification_data, SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl);
       if (result != BLE_STATUS_SUCCESS && result != 0x88)  /* Suppress 0x88 INSUFFICIENT_RESOURCES */
@@ -980,8 +1039,8 @@ __USED void SEND_GNSS_Notification(void)
     }
   }
   
-  /* Send to peer if connected (for relay to other phone) */
-  if (SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl != 0xFFFF)
+  /* Send to peer only if the PEER actually subscribed (for relay to other phone) */
+  if (SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl != 0xFFFF && g_peer_sub_gnss)
   {
     tBleStatus result = SENSOR_SERVER_NotifyValue(SENSOR_SERVER_GNSS_CHAR, &sensor_server_notification_data, SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl);
     if (result != BLE_STATUS_SUCCESS && result != 0x88)  /* Suppress 0x88 INSUFFICIENT_RESOURCES */
@@ -1076,6 +1135,14 @@ void SENSOR_SERVER_SetPeerHandle(uint16_t peer_handle)
 {
   SENSOR_SERVER_APP_Context.SENSOR_SERVER_peer_connHdl = peer_handle;
   APP_DBG_MSG("📡 Sensor server peer handle set to 0x%04X\n", peer_handle);
+
+  /* Fresh link or disconnect — the peer must (re-)subscribe before peer
+   * notifications resume. Prevents 0x0C storms to an unsubscribed peer. */
+  g_peer_sub_temp = 0;
+  g_peer_sub_hum  = 0;
+  g_peer_sub_prs  = 0;
+  g_peer_sub_aqi  = 0;
+  g_peer_sub_gnss = 0;
   
   /* Record peer connection time for 200ms throttle (same as phone)
    * BLE stack needs time to settle after peer connection before notifications */
